@@ -1,9 +1,115 @@
-
 // =========================================
 // 1. DATA PROGRES DAN VARIABEL GAME
 // =========================================
 
 const STORAGE_KEY = "petualanganSPLDV_v3";
+const QUESTION_ORDER_KEY = "petualanganSPLDV_questionOrder_v1";
+
+// Urutan soal disimpan agar tidak berubah ketika halaman di-refresh.
+function shuffleArray(array) {
+    const shuffled = [...array];
+
+    for (let i = shuffled.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    }
+
+    return shuffled;
+}
+
+// Acak soal di dalam kelompok kesulitan masing-masing.
+// Level 1-8 tetap MUDAH, 9-18 SEDANG, dan 19-30 SULIT.
+function createQuestionOrder() {
+    const easy = [];
+    const medium = [];
+    const hard = [];
+
+    questions.forEach((question, index) => {
+        if (question.difficulty === "MUDAH") {
+            easy.push(index);
+        } else if (question.difficulty === "SEDANG") {
+            medium.push(index);
+        } else if (question.difficulty === "SULIT") {
+            hard.push(index);
+        }
+    });
+
+    if (easy.length !== 8 || medium.length !== 10 || hard.length !== 12) {
+        console.error("Pembagian soal harus 8 MUDAH, 10 SEDANG, dan 12 SULIT.");
+        return questions.map((question, index) => index);
+    }
+
+    return [
+        ...shuffleArray(easy),
+        ...shuffleArray(medium),
+        ...shuffleArray(hard)
+    ];
+}
+
+function isValidQuestionOrder(order) {
+    if (!Array.isArray(order) || order.length !== questions.length) {
+        return false;
+    }
+
+    const uniqueIndexes = new Set(order);
+
+    if (
+        uniqueIndexes.size !== questions.length ||
+        order.some(index =>
+            !Number.isInteger(index) ||
+            index < 0 ||
+            index >= questions.length
+        )
+    ) {
+        return false;
+    }
+
+    for (let level = 1; level <= 30; level++) {
+        const question = questions[order[level - 1]];
+        const expectedDifficulty =
+            level <= 8 ? "MUDAH" :
+            level <= 18 ? "SEDANG" : "SULIT";
+
+        if (!question || question.difficulty !== expectedDifficulty) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+function loadQuestionOrder() {
+    try {
+        const savedOrder = JSON.parse(
+            localStorage.getItem(QUESTION_ORDER_KEY)
+        );
+
+        if (isValidQuestionOrder(savedOrder)) {
+            return savedOrder;
+        }
+    } catch (error) {
+        console.warn("Urutan soal tersimpan tidak dapat dibaca:", error);
+    }
+
+    // Jika pengguna sudah memiliki progres dari versi sebelumnya,
+    // pertahankan hubungan level-soal lama agar progres tidak tertukar.
+    const hasPreviousProgress =
+        localStorage.getItem(STORAGE_KEY) !== null;
+
+    const order = hasPreviousProgress
+        ? questions.map((question, index) => index)
+        : createQuestionOrder();
+
+    localStorage.setItem(QUESTION_ORDER_KEY, JSON.stringify(order));
+    return order;
+}
+
+let questionOrder = loadQuestionOrder();
+
+function getQuestionForLevel(level) {
+    const questionIndex = questionOrder[level - 1];
+    return questions[questionIndex];
+}
 
 function loadProgress() {
     try {
@@ -102,7 +208,7 @@ const worlds = [
 // =========================================
 
 function getStarWeight(level) {
-    const question = questions[level - 1];
+    const question = getQuestionForLevel(level);
 
     if (question && Number(question.starWeight) > 0) {
         return Number(question.starWeight);
@@ -226,8 +332,6 @@ function showMagicBurst() {
         }, 1200);
     }
 }
-
-
 // =========================================
 // 7. MEMBUAT PETA PETUALANGAN
 // =========================================
@@ -580,7 +684,7 @@ function startLevel(level) {
     gameOver = false;
     hintUsed = false;
 
-    const question = questions[level - 1];
+    const question = getQuestionForLevel(level);
 
     document.getElementById("gameLevel").textContent =
         "LEVEL " + level;
@@ -674,8 +778,6 @@ function startLevel(level) {
 
     showPage("game");
 }
-
-
 // =========================================
 // 9. MEMILIH JAWABAN
 // =========================================
@@ -703,7 +805,7 @@ function selectOption(index) {
 function showHint() {
     if (hintUsed || answered || gameOver) return;
 
-    const question = questions[currentLevel - 1];
+    const question = getQuestionForLevel(currentLevel);
 
     document.getElementById("hintText").textContent =
         "💡 Petunjuk: " + question.hint;
@@ -741,7 +843,7 @@ function checkAnswer() {
         return;
     }
 
-    const question = questions[currentLevel - 1];
+    const question = getQuestionForLevel(currentLevel);
 
     const feedback = document.getElementById("feedback");
 
@@ -971,8 +1073,6 @@ function checkAnswer() {
         }
     }
 }
-
-
 // =========================================
 // 13. LANJUT KE LEVEL BERIKUTNYA
 // =========================================
@@ -1123,6 +1223,23 @@ function resetProgress() {
         score: 0
     };
 
+    // Acak ulang soal untuk petualangan yang baru.
+    const previousOrder = [...questionOrder];
+    questionOrder = createQuestionOrder();
+
+    // Hindari urutan yang persis sama dengan petualangan sebelumnya.
+    if (
+        questionOrder.length === previousOrder.length &&
+        questionOrder.every((index, position) => index === previousOrder[position])
+    ) {
+        questionOrder = createQuestionOrder();
+    }
+
+    localStorage.setItem(
+        QUESTION_ORDER_KEY,
+        JSON.stringify(questionOrder)
+    );
+
     lives = 3;
 
     saveProgress();
@@ -1148,3 +1265,85 @@ if (typeof questions === "undefined" || questions.length !== 30) {
 } else {
     renderMap();
 }
+// =========================================
+// 18. SISTEM BACKSOUND PETUALANGAN SPLDV
+// =========================================
+
+const backgroundMusic =
+    document.getElementById("backgroundMusic");
+
+const musicToggle =
+    document.getElementById("musicToggle");
+
+const MUSIC_STORAGE_KEY = "petualanganSPLDV_music";
+
+let musicEnabled =
+    localStorage.getItem(MUSIC_STORAGE_KEY) === "true";
+
+// Volume musik
+if (backgroundMusic) {
+    backgroundMusic.volume = 0.25;
+}
+
+// Memperbarui tampilan tombol
+function updateMusicButton() {
+    if (!musicToggle) return;
+
+    musicToggle.textContent = musicEnabled
+        ? "🎵 Musik: ON"
+        : "🔇 Musik: OFF";
+
+    musicToggle.classList.toggle(
+        "music-active",
+        musicEnabled
+    );
+}
+
+// Menyalakan musik
+async function playBackgroundMusic() {
+    if (!backgroundMusic || !musicEnabled) return;
+
+    try {
+        await backgroundMusic.play();
+    } catch (error) {
+        console.log(
+            "Musik menunggu interaksi pengguna:",
+            error
+        );
+    }
+}
+
+// Tombol ON/OFF
+function toggleMusic() {
+    if (!backgroundMusic) return;
+
+    musicEnabled = !musicEnabled;
+
+    localStorage.setItem(
+        MUSIC_STORAGE_KEY,
+        musicEnabled
+    );
+
+    if (musicEnabled) {
+        playBackgroundMusic();
+    } else {
+        backgroundMusic.pause();
+    }
+
+    updateMusicButton();
+}
+
+// Jika pilihan musik sebelumnya ON,
+// musik mulai diputar setelah pengguna berinteraksi.
+document.addEventListener(
+    "pointerdown",
+    function startMusicAfterInteraction() {
+        if (musicEnabled) {
+            playBackgroundMusic();
+        }
+    },
+    { once: true }
+);
+
+// Tampilkan kondisi tombol saat website dibuka.
+updateMusicButton();
